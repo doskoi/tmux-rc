@@ -411,6 +411,16 @@ CASES += [
      "loadedAssetVersion", ["https://tmux-rc.invalid/m/app.js"], None),
     ("loadedAssetVersion: a malformed URL has no baseline",
      "loadedAssetVersion", ["http://["], None),
+    ("paneDeliverable: a pane in state is deliverable",
+     "paneDeliverable", [[{"pane_id": "%1"}], "%1", None, NOW_MS], True),
+    ("paneDeliverable: a fresh launch is deliverable before state lists it",
+     "paneDeliverable", [[], "%1", {"id": "%1", "at": LAUNCH_AT}, NOW_MS], True),
+    ("paneDeliverable: an absent launch stops being deliverable at the deadline",
+     "paneDeliverable", [[], "%1", {"id": "%1", "at": NOW_MS - 30000}, NOW_MS], False),
+    ("paneDeliverable: a fresh launch does not make a different pane deliverable",
+     "paneDeliverable", [[], "%1", {"id": "%2", "at": LAUNCH_AT}, NOW_MS], False),
+    ("paneDeliverable: an absent pane without a launch record is unavailable",
+     "paneDeliverable", [[], "%1", None, NOW_MS], False),
 ]
 
 # paneName heads every card. The regression: the phone rendered `label` alone — a tmux
