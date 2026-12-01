@@ -17,7 +17,7 @@ Base: `676f18d6e82cf5fae8155c368acad417e75d39d3` (2026-12-01)
 - #771 `Keep a slow classification from reading as a stalled watcher`:
   `eeeebff2fb6acbaad9cbcffc5bfacf295fa138a9`
 - Local-only `Add configurable language for LLM summaries`:
-  `28cea98cfa2ffd2940ef711724d6b3c71d44507a`
+  `e0a024764cd00fe7e507401a97d31d8406b2d940`
 
 ## Reapply after an upstream upgrade
 
