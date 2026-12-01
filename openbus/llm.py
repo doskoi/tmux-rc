@@ -12,6 +12,7 @@ from functools import cache, partial
 from http.client import HTTPException
 
 from . import llm_compatible
+from .config import summary_language_prompt
 from .telemetry import emit_parse
 
 logger = logging.getLogger(__name__)
@@ -435,6 +436,7 @@ def one_sentence(prompt: str) -> str | None:
     if wait > 0:
         return None  # skip while rate-limited — same gate as classify_text
     backend = "configuration"
+    prompt += summary_language_prompt("the sentence")
     try:
         endpoint = llm_compatible.classifier_endpoint()
         backend, model = (endpoint.api, endpoint.model) if endpoint else (provider(), _MODEL)
