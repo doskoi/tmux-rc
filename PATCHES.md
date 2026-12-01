@@ -1,8 +1,8 @@
 # Local patch set
 
-This branch aggregates the open patch PRs authored from `doskoi/tmux-rc` on
-top of `querystory/tmux-rc` `main`. It is a recovery branch, not an upstream
-PR branch and not a replacement for upstream history.
+This branch aggregates patch PRs authored from `doskoi/tmux-rc` and local-only
+patches on top of `querystory/tmux-rc` `main`. It is a recovery branch, not an
+upstream PR branch and not a replacement for upstream history.
 
 Base: `676f18d6e82cf5fae8155c368acad417e75d39d3` (2026-12-01)
 
@@ -16,7 +16,7 @@ Base: `676f18d6e82cf5fae8155c368acad417e75d39d3` (2026-12-01)
   `8ba1c59d9c166addaada9f521c28ed058a8bc39c`
 - #771 `Keep a slow classification from reading as a stalled watcher`:
   `eeeebff2fb6acbaad9cbcffc5bfacf295fa138a9`
-- #774 `Add configurable language for LLM summaries`:
+- Local-only `Add configurable language for LLM summaries`:
   `1db97cb5b8f0407db49ead46a844f2844c863c86`
 
 ## Reapply after an upstream upgrade
