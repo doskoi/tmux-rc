@@ -636,6 +636,11 @@ function app({
   const context = {
     ...paneBindings, active, panes, launched, stateStale, STALE, UNTAKEN, inputQueue,
     sending: false, block, sendBlock,
+    draftForm: async (segments) => {
+      const form = new FormData();
+      form.append("text", segments.map((segment) => segment.text).join(""));
+      return form;
+    },
     $: (id) => nodes[id], draft: () => draft, FormData,
     paneInput: { run: (_id, send) => send() },
     viewerDrafts: new Map(), renderSidebar: { drafts: new Map() },
