@@ -7,21 +7,20 @@ local-only changes on top of `querystory/tmux-rc` `main`.
 This is not an upstream PR branch. Never push it to `origin` or use it to
 rewrite upstream history.
 
-Base: `676f18d6e82cf5fae8155c368acad417e75d39d3` (2026-12-01). This is the
+Base: `d8fa2332639cecfef69a0f2766e4c0c1e4cd99b9` (2026-12-07). This is the
 last upstream commit the branch was assembled on; update it after each rebase.
 
 ## Patches
 
-- #766 `Fix macOS false positive in password-prompt detection`:
-  `6d2e7cd303b8aade6b58d6961efccd8ccd5e45c2`
 - #768 `Support configurable classifier endpoints`:
   `1cdf26f308e4e4b62871d0eb23d904f7fcedec33`
 - #770 `Mobile: keep a newly launched pane deliverable until state catches up`:
   `8ba1c59d9c166addaada9f521c28ed058a8bc39c`
-- #771 `Keep a slow classification from reading as a stalled watcher`:
-  `eeeebff2fb6acbaad9cbcffc5bfacf295fa138a9`
 - #774 `Add a configurable language for LLM summaries`:
   `da01f205d646e0a8b018ca890787e464b31ca20f`
+
+Already upstream, do not reapply: #766 (`888611d`), #771 (`4a3c2ae`),
+#793 (`7d74a7d`).
 
 ## Reapply after an upstream upgrade
 
