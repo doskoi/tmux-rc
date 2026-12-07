@@ -45,6 +45,17 @@ POLL_SECONDS = 1.5
 # options) before the heartbeat moves. Stale starts after two deadlines plus the old
 # five-poll margin, so the window follows whatever timeout is configured.
 STALE_AFTER_SECONDS = 2 * _DEADLINE_S + 5 * POLL_SECONDS
+
+
+def _env_seconds(name: str, default: float) -> float:
+    try:
+        return max(0.0, float(os.environ.get(name, "") or default))
+    except ValueError:
+        return default
+
+
+PARSE_VIEWED_SECONDS = _env_seconds("TMUXRC_PARSE_INTERVAL_VIEWED_S", 60.0)
+PARSE_IDLE_SECONDS = _env_seconds("TMUXRC_PARSE_INTERVAL_IDLE_S", 1800.0)
 # A user wait no earlier parse read is published only when a second capture this long after
 # the first still shows that screen: Codex flashes its own approval review for a moment, and
 # a ~1.5s tick plus the parse would otherwise hold that flash on the card (and push it).
@@ -347,6 +358,7 @@ class Watcher:
         ] = {}  # pane_id -> monotonic count of events ever appended (refetch signal)
         self.snapshots: dict[str, list[dict]] = {}  # pane_id -> [{id, text, ts}]
         self._prev_fp: dict[str, str] = {}  # pane_id -> fingerprint at last parse
+        self._last_parse_at: dict[str, float] = {}  # pane_id -> last successful parse
         # pane_id -> (agent reply, Codex turn open) at last parse
         self._parsed_reply: dict[str, tuple] = {}
         self._parsed_turn: dict[str, str | None] = {}  # pane_id -> transcript turn at last parse
@@ -380,6 +392,7 @@ class Watcher:
         self._live_seen: dict[
             str, float
         ] = {}  # pane_id -> monotonic ts of last live poll; drives has_live_viewer
+        self._deck_seen = 0.0  # monotonic ts of the last deck poll
         self._state: dict[
             str, dict
         ] = {}  # pane_id -> last parsed dict (reused between parses)
@@ -1113,8 +1126,13 @@ class Watcher:
         for p in panes:
             boot = self._boot.get(p.id)
             if boot is not None:
+                refresh = (
+                    SUMMARY_REFRESH_SECONDS
+                    if self.has_viewer(p.id)
+                    else max(SUMMARY_REFRESH_SECONDS, PARSE_IDLE_SECONDS)
+                )
                 if (
-                    now - boot["ts"] < SUMMARY_REFRESH_SECONDS
+                    now - boot["ts"] < refresh
                     or self._events_seq.get(p.id, 0) == boot["seq"]
                 ):
                     continue
@@ -1190,11 +1208,28 @@ class Watcher:
     LIVE_PRESENCE_WINDOW = 60.0
 
     def note_live_poll(self, pane_id: str) -> None:
-        self._live_seen[pane_id] = time.monotonic()
+        now = time.monotonic()
+        fresh = now - self._live_seen.get(pane_id, 0.0) < self.LIVE_PRESENCE_WINDOW
+        self._live_seen[pane_id] = now
+        if not fresh:
+            self.request_reparse(pane_id)
 
     def has_live_viewer(self, pane_id: str) -> bool:
         seen = self._live_seen.get(pane_id)
         return seen is not None and (time.monotonic() - seen) < self.LIVE_PRESENCE_WINDOW
+
+    def note_deck_poll(self) -> None:
+        now = time.monotonic()
+        if now - self._deck_seen >= self.LIVE_PRESENCE_WINDOW:
+            for pane_id in list(self._seen_fp):
+                self.request_reparse(pane_id)
+        self._deck_seen = now
+
+    def has_deck_viewer(self) -> bool:
+        return time.monotonic() - self._deck_seen < self.LIVE_PRESENCE_WINDOW
+
+    def has_viewer(self, pane_id: str) -> bool:
+        return self.has_live_viewer(pane_id) or self.has_deck_viewer()
 
     def tool_for(self, pane_id: str) -> str | None:
         """Last-known agent tool for a pane (claude/codex/gemini/opencode/omp/shell), for callers
@@ -1256,6 +1291,7 @@ class Watcher:
         return (
             self._dropped,
             self._prev_fp,
+            self._last_parse_at,
             self._parsed_reply,
             self._parsed_turn,
             self._seen_fp,
@@ -1563,10 +1599,15 @@ class Watcher:
         # (classify drops one the screen doesn't show), so the transcript's wins. Stamped
         # on every tick rather than parsed, like the pane's identity below.
         ran = transcript.model(pane, text)
-        changed = not hold and (fp != self._prev_fp.get(pane.id)  # differs from the last parse
-                                # A restored card has no parsed reply: the first seen stands
-                                # in. Its turn state is unknown, so a known one re-reads it once.
-                                or told != self._parsed_reply.setdefault(pane.id, (told[0], None)))
+        interval = PARSE_VIEWED_SECONDS if self.has_viewer(pane.id) else PARSE_IDLE_SECONDS
+        waiting = interval > 0 and since <= 0 and (
+            captured - self._last_parse_at.get(pane.id, 0.0) < interval
+        )
+        changed = not hold and not waiting and (
+            fp != self._prev_fp.get(pane.id)  # differs from the last parse
+            # A restored card has no parsed reply: the first seen stands
+            # in. Its turn state is unknown, so a known one re-reads it once.
+            or told != self._parsed_reply.setdefault(pane.id, (told[0], None)))
         previous = self._state.get(pane.id)
         # Seed from tmux on restart; only observed content changes advance this clock.
         last_activity = (previous or {}).get("last_activity_at")
@@ -1765,9 +1806,12 @@ class Watcher:
         # the freeze was permanent. Leaving the mark unset on failure costs one re-read
         # of the same text on the next tick, which is exactly the retry this needs.
         retired = False  # this screen given up on: no read is coming, so the card is not pending
+        if not state.get("parse_ok", True):
+            self._last_parse_at.pop(pane.id, None)
         if state.get("parse_ok", True):
             self._prev_fp[pane.id] = fp
             self._parse_fails.pop(pane.id, None)
+            self._last_parse_at[pane.id] = time.monotonic()
         elif backing_off():
             # The SERVICE refused (quota, auth, timeout — llm.py armed the shared brake
             # and classify_text now returns None without calling). That says nothing

@@ -30,6 +30,8 @@ def needs_you(state):  # the phone's needsYou (web/m/pane-model.js)
 def _harness(monkeypatch, frame_holder):
     """A Watcher whose capture returns frame_holder[0] and whose classify is a counter."""
     calls = {"n": 0}
+    monkeypatch.setattr(W, "PARSE_VIEWED_SECONDS", 0.0)
+    monkeypatch.setattr(W, "PARSE_IDLE_SECONDS", 0.0)
     monkeypatch.setattr(W.tmux, "capture_pane", lambda pid, mark_dim=False: frame_holder[0])
     monkeypatch.setattr(W.tmux, "pane_uid", lambda pane: "srv:1:%1")
 
