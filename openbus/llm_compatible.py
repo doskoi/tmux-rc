@@ -39,6 +39,7 @@ class ClassifierEndpoint:
     base_url: SplitResult
     model: str
     key: str = field(repr=False)
+    thinking: str | None = None
 
 
 def classifier_configured() -> bool:
@@ -75,7 +76,16 @@ def classifier_endpoint() -> ClassifierEndpoint | None:
         raise ClassifierConfigError("TMUXRC_LLM_BASE_URL requires HTTPS outside loopback")
     if key and (not key.isascii() or not key.isprintable()):
         raise ClassifierConfigError("Invalid TMUXRC_LLM_API_KEY")
-    return ClassifierEndpoint(api, url, model, key)
+    raw_thinking = os.environ.get("TMUXRC_LLM_THINKING", "").strip().lower()
+    if not raw_thinking:
+        thinking = None
+    elif raw_thinking in ("off", "disabled", "none", "false", "0"):
+        thinking = "disabled"
+    elif raw_thinking in ("low", "medium", "high"):
+        thinking = raw_thinking
+    else:
+        raise ClassifierConfigError("Invalid TMUXRC_LLM_THINKING (use off, low, medium, or high)")
+    return ClassifierEndpoint(api, url, model, key, thinking)
 
 
 def _addresses(host: str, port: int, timeout: float) -> list:
@@ -245,6 +255,10 @@ def complete(endpoint: ClassifierEndpoint, system: str | None, text: str, *,
         if system is not None:
             messages.append({"role": "system", "content": system})
             payload["response_format"] = {"type": "json_object"}
+        if endpoint.thinking == "disabled":
+            payload["thinking"] = {"type": "disabled"}
+        elif endpoint.thinking in ("low", "medium", "high"):
+            payload["reasoning_effort"] = endpoint.thinking
         content = text if image is None else [
             {"type": "text", "text": text},
             {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{image}"}},
@@ -265,6 +279,8 @@ def complete(endpoint: ClassifierEndpoint, system: str | None, text: str, *,
         if system is not None:
             payload["system"] = system
         payload["max_tokens"] = 8192 if system is not None else 256
+        if endpoint.thinking == "disabled":
+            payload["thinking"] = {"type": "disabled"}
         content = [{"type": "text", "text": text}]
         if image is not None:
             content.append({"type": "image", "source": {

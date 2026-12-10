@@ -36,6 +36,7 @@ def endpoint(monkeypatch):
     }.items():
         monkeypatch.setenv(name, value)
     monkeypatch.delenv("TMUXRC_LLM_API_KEY", raising=False)
+    monkeypatch.delenv("TMUXRC_LLM_THINKING", raising=False)
     monkeypatch.delenv("TMUXRC_NO_LLM", raising=False)
     monkeypatch.setattr(llm, "_backoff", {"delay": 0., "until": 0., "armed": 0., "reason": ""})
     monkeypatch.setattr(llm, "last_error", {"msg": None})
@@ -577,3 +578,61 @@ def test_live_text_provider_hint_uses_legacy_route(endpoint, monkeypatch):
     assert "Vertex" in model.hint
     monkeypatch.delenv("GOOGLE_CLOUD_PROJECT")
     assert "AI Studio" in model.hint
+
+
+def test_thinking_unset_omits_thinking_and_reasoning_effort(endpoint, http):
+    http.responses.append((200, _chat('{"activity": "idle"}')))
+    assert llm.classify_text("Return JSON", "Grow mint.") == {"activity": "idle"}
+    body = http.calls[0][3]
+    assert "thinking" not in body
+    assert "reasoning_effort" not in body
+
+
+def test_thinking_alone_does_not_configure_classifier(monkeypatch):
+    for name in llm_compatible._ENV:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("TMUXRC_LLM_THINKING", "off")
+    assert not llm_compatible.classifier_configured()
+    assert llm_compatible.classifier_endpoint() is None
+
+
+@pytest.mark.parametrize("value", ["off", "disabled", "NONE", "false", "0"])
+def test_thinking_disabled_openai_payload(endpoint, http, monkeypatch, value):
+    monkeypatch.setenv("TMUXRC_LLM_THINKING", value)
+    http.responses.append((200, _chat('{"activity": "idle"}')))
+    assert llm.classify_text("Return JSON", "Grow mint.") == {"activity": "idle"}
+    body = http.calls[0][3]
+    assert body["thinking"] == {"type": "disabled"}
+    assert "reasoning_effort" not in body
+
+
+@pytest.mark.parametrize("value", ["off", "disabled"])
+def test_thinking_disabled_anthropic_payload(endpoint, http, monkeypatch, value):
+    monkeypatch.setenv("TMUXRC_LLM_API", "anthropic")
+    monkeypatch.setenv("TMUXRC_LLM_BASE_URL", "https://api.example.test/v1")
+    monkeypatch.setenv("TMUXRC_LLM_THINKING", value)
+    http.responses.append((200, {
+        "content": [{"type": "text", "text": '{"activity": "idle"}'}],
+        "usage": {"input_tokens": 10, "output_tokens": 5},
+    }))
+    assert llm.classify_text("Return JSON", "Grow mint.") == {"activity": "idle"}
+    body = http.calls[0][3]
+    assert body["thinking"] == {"type": "disabled"}
+    assert "reasoning_effort" not in body
+
+
+@pytest.mark.parametrize("value", ["low", "medium", "high"])
+def test_thinking_effort_openai_payload(endpoint, http, monkeypatch, value):
+    monkeypatch.setenv("TMUXRC_LLM_THINKING", value)
+    http.responses.append((200, _chat('{"activity": "idle"}')))
+    assert llm.classify_text("Return JSON", "Grow mint.") == {"activity": "idle"}
+    body = http.calls[0][3]
+    assert body["reasoning_effort"] == value
+    assert "thinking" not in body
+
+
+@pytest.mark.parametrize("value", ["on", "auto", "max", "1"])
+def test_thinking_invalid_value_raises_config_error(endpoint, monkeypatch, value):
+    monkeypatch.setenv("TMUXRC_LLM_THINKING", value)
+    with pytest.raises(llm_compatible.ClassifierConfigError, match="Invalid TMUXRC_LLM_THINKING"):
+        llm_compatible.classifier_endpoint()
