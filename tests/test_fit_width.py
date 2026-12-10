@@ -215,8 +215,6 @@ def app(pane, monkeypatch, tmp_path):
     T._run(["kill-pane", "-t", pane])  # the app's window alone
     parses = []
     real = watcher.classify
-    monkeypatch.setattr(watcher, "PARSE_VIEWED_SECONDS", 0.0)
-    monkeypatch.setattr(watcher, "PARSE_IDLE_SECONDS", 0.0)
     monkeypatch.setattr(watcher, "classify", lambda *a, **k: (
         parses.append(1), {**real(*a, **k), "parse_ok": True})[1])
     w = watcher.Watcher(target=None, use_llm=False, history=None)

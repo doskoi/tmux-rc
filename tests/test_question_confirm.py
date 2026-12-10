@@ -17,8 +17,6 @@ def _harness(monkeypatch, captures, parses):
     """Captures and parses are consumed in order; the last one repeats."""
     def take(items):
         return items.pop(0) if len(items) > 1 else items[0]
-    monkeypatch.setattr(W, "PARSE_VIEWED_SECONDS", 0.0)
-    monkeypatch.setattr(W, "PARSE_IDLE_SECONDS", 0.0)
     monkeypatch.setattr(W.tmux, "capture_pane", lambda pid, mark_dim=False: take(captures))
     monkeypatch.setattr(W.tmux, "pane_uid", lambda pane: "srv:1:%1")
     monkeypatch.setattr(W, "classify",  # as classify() does, the card names its pane

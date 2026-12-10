@@ -26,8 +26,6 @@ class _Pane:
 
 
 def test_working_prs_accumulate_but_a_visible_pr_list_adds_nothing(monkeypatch):
-    monkeypatch.setattr(W, "PARSE_VIEWED_SECONDS", 0.0)
-    monkeypatch.setattr(W, "PARSE_IDLE_SECONDS", 0.0)
     frames = iter(["working on 4955", "all open PRs: 1 2 3", "now fixing 4960"])
     results = iter([
         {"tool": "codex", "activity": "running", "events": [],

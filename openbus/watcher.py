@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+import math
 import os
 import re
 import secrets
@@ -20,7 +21,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from functools import partial
 
-from . import fit, tmux, transcript
+from . import fit, jev_gate, tmux, transcript
 from .classify import (
     _OMP_CTX_RE,
     _host_tool,
@@ -48,14 +49,20 @@ STALE_AFTER_SECONDS = 2 * _DEADLINE_S + 5 * POLL_SECONDS
 
 
 def _env_seconds(name: str, default: float) -> float:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
     try:
-        return max(0.0, float(os.environ.get(name, "") or default))
+        val = float(raw)
     except ValueError:
         return default
+    if not math.isfinite(val):
+        return default
+    return max(0.0, val)
 
 
-PARSE_VIEWED_SECONDS = _env_seconds("TMUXRC_PARSE_INTERVAL_VIEWED_S", 60.0)
-PARSE_IDLE_SECONDS = _env_seconds("TMUXRC_PARSE_INTERVAL_IDLE_S", 1800.0)
+PARSE_VIEWED_SECONDS = _env_seconds("TMUXRC_PARSE_INTERVAL_VIEWED_S", 0.0)
+PARSE_IDLE_SECONDS = _env_seconds("TMUXRC_PARSE_INTERVAL_IDLE_S", 0.0)
 # A user wait no earlier parse read is published only when a second capture this long after
 # the first still shows that screen: Codex flashes its own approval review for a moment, and
 # a ~1.5s tick plus the parse would otherwise hold that flash on the card (and push it).
@@ -392,7 +399,7 @@ class Watcher:
         self._live_seen: dict[
             str, float
         ] = {}  # pane_id -> monotonic ts of last live poll; drives has_live_viewer
-        self._deck_seen = 0.0  # monotonic ts of the last deck poll
+        self._deck_seen: float | None = None
         self._state: dict[
             str, dict
         ] = {}  # pane_id -> last parsed dict (reused between parses)
@@ -1209,10 +1216,13 @@ class Watcher:
 
     def note_live_poll(self, pane_id: str) -> None:
         now = time.monotonic()
-        fresh = now - self._live_seen.get(pane_id, 0.0) < self.LIVE_PRESENCE_WINDOW
+        prev = self._live_seen.get(pane_id)
         self._live_seen[pane_id] = now
-        if not fresh:
-            self.request_reparse(pane_id)
+        if (
+            (prev is None or (now - prev) >= self.LIVE_PRESENCE_WINDOW)
+            and self._last_parse_at.pop(pane_id, None) is not None
+        ):
+            self.wake()
 
     def has_live_viewer(self, pane_id: str) -> bool:
         seen = self._live_seen.get(pane_id)
@@ -1220,13 +1230,20 @@ class Watcher:
 
     def note_deck_poll(self) -> None:
         now = time.monotonic()
-        if now - self._deck_seen >= self.LIVE_PRESENCE_WINDOW:
-            for pane_id in list(self._seen_fp):
-                self.request_reparse(pane_id)
+        prev = self._deck_seen
         self._deck_seen = now
+        if (
+            (prev is None or (now - prev) >= self.LIVE_PRESENCE_WINDOW)
+            and self._last_parse_at
+        ):
+            self._last_parse_at.clear()
+            self.wake()
 
     def has_deck_viewer(self) -> bool:
-        return time.monotonic() - self._deck_seen < self.LIVE_PRESENCE_WINDOW
+        return (
+            self._deck_seen is not None
+            and (time.monotonic() - self._deck_seen) < self.LIVE_PRESENCE_WINDOW
+        )
 
     def has_viewer(self, pane_id: str) -> bool:
         return self.has_live_viewer(pane_id) or self.has_deck_viewer()
@@ -1599,15 +1616,12 @@ class Watcher:
         # (classify drops one the screen doesn't show), so the transcript's wins. Stamped
         # on every tick rather than parsed, like the pane's identity below.
         ran = transcript.model(pane, text)
-        interval = PARSE_VIEWED_SECONDS if self.has_viewer(pane.id) else PARSE_IDLE_SECONDS
-        waiting = interval > 0 and since <= 0 and (
-            captured - self._last_parse_at.get(pane.id, 0.0) < interval
-        )
-        changed = not hold and not waiting and (
+        transcript_changed = told != self._parsed_reply.setdefault(pane.id, (told[0], None))
+        changed = not hold and (
             fp != self._prev_fp.get(pane.id)  # differs from the last parse
             # A restored card has no parsed reply: the first seen stands
             # in. Its turn state is unknown, so a known one re-reads it once.
-            or told != self._parsed_reply.setdefault(pane.id, (told[0], None)))
+            or transcript_changed)
         previous = self._state.get(pane.id)
         # Seed from tmux on restart; only observed content changes advance this clock.
         last_activity = (previous or {}).get("last_activity_at")
@@ -1641,34 +1655,54 @@ class Watcher:
         # like a screen (a failing parse retires it), a restored card's own turn standing in.
         moved_on = said and cached and cached.get("activity") == "waiting" \
             and said != self._parsed_turn.setdefault(pane.id, cached.get("turn"))
-        if cached is not None and not changed and not forced and "frame" in cached \
-                and not moved_on:
-            cached["idle_seconds"] = idle  # just tick the timer, reuse everything else
-            # Offers send what they say: held to this very screen, which the fingerprint
-            # may call unchanged while a command's "10s" became "20s". Not off a screen held
-            # mid-redraw (see `hold`): it may be half drawn, offers and all.
-            if not hold and (offers := screen_offers(cached.pop("offers", None), text)):
-                cached["offers"] = offers
-            cached.setdefault("input_generation", generation)  # a restored card has none
-            if "turn" not in cached:  # nor one checkpointed before turns were kept
-                cached["turn"] = _turn(said, text)
-            # Same activity/question as the last parse (nothing re-classified), so this
-            # returns the persisted entry time unchanged — the client's clock keeps
-            # climbing while the pane sits still.
-            cached["state_since"] = self._state_since_for(pane.id, cached, now, idle_seed)
-            cached["updated_at"] = now
-            cached["last_activity_at"] = last_activity
-            cached["snapshot_id"] = self.snapshots[pane.id][-1]["id"]  # a restore's is stale
-            # Names/numbers/focus change while the screen sits still (see
-            # _stamp_identity) — refresh even when nothing re-parses, or a titleless
-            # pane keeps a stale spoken name and focus reads stale.
-            _stamp_identity(cached, pane)
-            if ran:
-                cached["model"] = ran
-            # Idle a while with unsummarized activity → summarize the burst once, so the
-            # UI can collapse those events under a {from,to,text} span.
-            cached["summary"] = self._maybe_summarize(pane.id, idle)
-            return cached
+        interval = PARSE_VIEWED_SECONDS if self.has_viewer(pane.id) else PARSE_IDLE_SECONDS
+        last_parse = self._last_parse_at.get(pane.id)
+        waiting = (
+            interval > 0
+            and last_parse is not None
+            and (captured - last_parse) < interval
+        )
+        if cached is not None and not forced and "frame" in cached and not moved_on:
+            if (
+                changed
+                and not transcript_changed
+                and self.use_llm
+                and cached.get("activity") == "running"
+                and not cached.get("question")
+                and jev_gate.is_enabled()
+            ):
+                if jev_gate.should_skip_running_parse(pane, text):
+                    self._prev_fp[pane.id] = fp
+                    changed = False
+                else:
+                    waiting = False
+            if not changed or waiting:
+                cached["idle_seconds"] = idle  # just tick the timer, reuse everything else
+                # Offers send what they say: held to this very screen, which the fingerprint
+                # may call unchanged while a command's "10s" became "20s". Not off a screen held
+                # mid-redraw (see `hold`): it may be half drawn, offers and all.
+                if not hold and (offers := screen_offers(cached.pop("offers", None), text)):
+                    cached["offers"] = offers
+                cached.setdefault("input_generation", generation)  # a restored card has none
+                if "turn" not in cached:  # nor one checkpointed before turns were kept
+                    cached["turn"] = _turn(said, text)
+                # Same activity/question as the last parse (nothing re-classified), so this
+                # returns the persisted entry time unchanged — the client's clock keeps
+                # climbing while the pane sits still.
+                cached["state_since"] = self._state_since_for(pane.id, cached, now, idle_seed)
+                cached["updated_at"] = now
+                cached["last_activity_at"] = last_activity
+                cached["snapshot_id"] = self.snapshots[pane.id][-1]["id"]  # a restore's is stale
+                # Names/numbers/focus change while the screen sits still (see
+                # _stamp_identity) — refresh even when nothing re-parses, or a titleless
+                # pane keeps a stale spoken name and focus reads stale.
+                _stamp_identity(cached, pane)
+                if ran:
+                    cached["model"] = ran
+                # Idle a while with unsummarized activity → summarize the burst once, so the
+                # UI can collapse those events under a {from,to,text} span.
+                cached["summary"] = self._maybe_summarize(pane.id, idle)
+                return cached
 
         # Recent prior captures (before the current one) give the model continuity, so
         # slow line-by-line output doesn't make it re-decide each frame (anti-flicker)
@@ -1744,6 +1778,9 @@ class Watcher:
         self._parse_valid[pane.id] = state.get("parse_ok", True)
         if state.get("parse_ok", True):
             self._accumulate_prs(pane.id, state.get("working_prs") or [])
+            self._last_parse_at[pane.id] = time.monotonic()
+        else:
+            self._last_parse_at.pop(pane.id, None)
         state.pop("working_prs", None)
         # Remember the events this parse produced (bounded) for the next call's context,
         # and add them (timestamped) to the current activity burst. New activity clears
@@ -1806,12 +1843,9 @@ class Watcher:
         # the freeze was permanent. Leaving the mark unset on failure costs one re-read
         # of the same text on the next tick, which is exactly the retry this needs.
         retired = False  # this screen given up on: no read is coming, so the card is not pending
-        if not state.get("parse_ok", True):
-            self._last_parse_at.pop(pane.id, None)
         if state.get("parse_ok", True):
             self._prev_fp[pane.id] = fp
             self._parse_fails.pop(pane.id, None)
-            self._last_parse_at[pane.id] = time.monotonic()
         elif backing_off():
             # The SERVICE refused (quota, auth, timeout — llm.py armed the shared brake
             # and classify_text now returns None without calling). That says nothing

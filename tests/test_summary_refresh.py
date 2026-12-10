@@ -19,8 +19,6 @@ class _Pane:
 
 def _watcher(monkeypatch, reads):
     """A Watcher whose deep read pops the next canned {summary, name, events}."""
-    monkeypatch.setattr(W, "PARSE_VIEWED_SECONDS", 0.0)
-    monkeypatch.setattr(W, "PARSE_IDLE_SECONDS", 0.0)
     monkeypatch.setattr(W, "backing_off", lambda: False)
     monkeypatch.setattr(
         W.tmux, "capture_pane", lambda pid, lines=None, mark_dim=False: "txt"
