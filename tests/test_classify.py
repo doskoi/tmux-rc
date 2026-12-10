@@ -852,20 +852,24 @@ def test_copyable_duplicating_a_link_is_dropped():
 def test_background_terminal_hint_is_scoped_to_current_section():
     from openbus.classify import parser_prompt
 
-    prompts = []
+    calls = []
 
-    def capture_prompt(system, _text):
-        prompts.append(system)
+    def capture_prompt(system, payload):
+        calls.append((system, payload))
         return {"tool": "codex", "activity": "idle"}
 
     classify(_pane("node"), "Background terminals:\n exec session 1: tail -f log", capture_prompt)
-    assert "AGENT COUNTS:" in prompts[-1]
+    assert calls[-1][0] == parser_prompt()
+    assert "AGENT COUNTS:" in calls[-1][1]
     classify(_pane("node"), "  1 background terminal running · /ps to view", capture_prompt)
-    assert "AGENT COUNTS:" in prompts[-1]
+    assert calls[-1][0] == parser_prompt()
+    assert "AGENT COUNTS:" in calls[-1][1]
     classify(_pane("node"), "Background agents:\n review: running", capture_prompt)
-    assert prompts[-1] == parser_prompt()
+    assert calls[-1][0] == parser_prompt()
+    assert "AGENT COUNTS:" not in calls[-1][1]
     classify(_pane("node"), "Ready", capture_prompt, prior=["Background terminals:\n old command"])
-    assert prompts[-1] == parser_prompt()
+    assert calls[-1][0] == parser_prompt()
+    assert "AGENT COUNTS:" not in calls[-1][1]
 
 
 def test_codex_title_requires_current_ui_evidence():

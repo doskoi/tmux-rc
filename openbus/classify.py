@@ -14,6 +14,7 @@ minimal dict (idle vs running) so the pipe never breaks.
 
 from __future__ import annotations
 
+import difflib
 import hashlib
 import logging
 import re
@@ -714,7 +715,8 @@ def _ground_visible_fields(
     # With no status chrome, an identity re-read has nothing to read a title from.
     retry = llm_fn(
         prompt, f"{_parser_context(pane, None, host_tool, visible)}\n\n{evidence}"
-        f"{_auto_mode_trailer(visible) if bad_action else ''}",
+        f"{_auto_mode_trailer(visible) if bad_action else ''}"
+        f"{_pane_hints_trailer(host_tool, text)}",
     ) if llm_fn and (bad_action or identity_chrome) else None
     retry = dict(retry) if isinstance(retry, dict) else None
     if retry:
@@ -1061,7 +1063,26 @@ def _with_prior(text: str, prior: list[str]) -> str:
     free. The LAST block is the current screen — the one to report state for."""
     if not prior:
         return text
-    blocks = [f"[earlier frame -{len(prior) - i}]\n{p}" for i, p in enumerate(prior)]
+    frames = [*prior, text]
+    blocks: list[str] = []
+    for i, prev in enumerate(prior):
+        prev_lines = prev.splitlines()
+        next_lines = frames[i + 1].splitlines()
+        removed = [
+            line
+            for tag, i1, i2, _, _ in difflib.SequenceMatcher(
+                None, prev_lines, next_lines
+            ).get_opcodes()
+            if tag in ("delete", "replace")
+            for line in prev_lines[i1:i2]
+        ]
+        if any(line.strip() for line in removed):
+            delta = "\n".join(removed)
+            blocks.append(
+                f"[earlier frame -{len(prior) - i} — lines no longer on screen]\n{delta}"
+            )
+    if not blocks:
+        return text
     blocks.append(f"[current frame — report state for THIS one]\n{text}")
     return "\n\n".join(blocks)
 
@@ -1349,6 +1370,27 @@ def _ground_fresh(result: dict, text: str, visible: str) -> None:
         result["recent_sessions"] = titles
 
 
+def _pane_hints_trailer(process_tool: str | None, text: str) -> str:
+    parts: list[str] = []
+    if process_tool == "antigravity":
+        parts.append(
+            "This pane runs Antigravity CLI (agy). Include antigravity among the "
+            "allowed tool values and report tool=antigravity. The selected model "
+            "(Gemini, Argon, Claude, etc.) is its backend, not the host agent. "
+            "A numbered widget's own rows go in \"options\" alone, each row's "
+            "words after its digit, wrapped lines and all. "
+            "Its pickers ignore digits, so a list whose rows carry digits under a "
+            '> highlight is still answer_style "cursor", selected on the > row.'
+        )
+    if re.search(
+        r"(?im)^\s*(?:Background terminals\s*:|\d+ background terminals? running\b)", text,
+    ):
+        parts.append(_BACKGROUND_TERMINALS_HINT.strip())
+    if not parts:
+        return ""
+    return "\n\n" + "\n\n".join(parts)
+
+
 def classify(
     pane: Pane,
     text: str,
@@ -1376,24 +1418,12 @@ def classify(
     # pane. Anchors tool identity when screen CONTENT mentions agents/models (a server
     # log printing gemini-… lines is not the Gemini CLI).
     payload = (f"{_parser_context(pane, repository, process_tool, visible)}\n\n{payload}"
-               f"{_auto_mode_trailer(visible)}")
+               f"{_auto_mode_trailer(visible)}"
+               f"{_pane_hints_trailer(process_tool, text)}")
     result = None
     prompt = ""
     if llm_fn:
         prompt = parser_prompt()
-        # Keep other agents' prompts stable: adding a new tool must not change their reads.
-        if _host_tool(pane) == "antigravity":
-            prompt += ("\nThis pane runs Antigravity CLI (agy). Include antigravity among the "
-                       "allowed tool values and report tool=antigravity. The selected model "
-                       "(Gemini, Argon, Claude, etc.) is its backend, not the host agent. "
-                       "A numbered widget's own rows go in \"options\" alone, each row's "
-                       "words after its digit, wrapped lines and all. "
-                       "Its pickers ignore digits, so a list whose rows carry digits under a "
-                       '> highlight is still answer_style "cursor", selected on the > row.\n')
-        if re.search(
-            r"(?im)^\s*(?:Background terminals\s*:|\d+ background terminals? running\b)", text,
-        ):
-            prompt += _BACKGROUND_TERMINALS_HINT
         result = llm_fn(prompt, payload)
     if not isinstance(result, dict):
         # A failed parse knows nothing about the screen, so it must not INVENT a state.
