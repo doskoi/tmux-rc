@@ -1082,7 +1082,8 @@ async def live_frame(
         h = tmux.frame_id(text, top, screen)  # full digest: a truncated hash could collide
         # a changed frame onto the client's hash and stall the stream
         changed = h != frame
-        if changed or time.monotonic() >= deadline:
+        remaining = deadline - time.monotonic()
+        if changed or remaining <= 0:
             _emit_live_round(
                 request,
                 pane_id,
@@ -1097,7 +1098,7 @@ async def live_frame(
             alt = await asyncio.to_thread(fit.alternate, pane_id)
             new = {"text": text, "top": top, "screen": screen} if changed else {}
             return {"frame": h, "alt": alt, **new}
-        await asyncio.sleep(LIVE_CHECK_SECONDS)
+        await asyncio.sleep(min(LIVE_CHECK_SECONDS, remaining))
 
 
 # Older history, on demand (docs/design/live-view.md "Loading earlier history"). A request

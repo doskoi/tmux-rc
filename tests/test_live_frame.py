@@ -5,6 +5,7 @@ capture / sleep / clock so no real tmux or wall-time is involved."""
 
 import asyncio
 import subprocess
+from types import SimpleNamespace
 
 import pytest
 
@@ -47,6 +48,24 @@ def test_unchanged_holds_then_replies_no_text(monkeypatch):
     h = server.tmux.frame_id("same", 0, "80")  # client already holds the current hash
     out = _run(server.live_frame("%1", frame=h))
     assert out == {"frame": h, "alt": False}  # no change, past deadline → no "text"
+
+
+def test_unchanged_hold_caps_sleep_at_deadline(monkeypatch):
+    sleeps = []
+
+    async def sleep(seconds):
+        sleeps.append(seconds)
+
+    captured = ("same", 0, "80")
+    monkeypatch.setattr(server, "time", SimpleNamespace(monotonic=lambda: 100.0 + sum(sleeps)))
+    monkeypatch.setattr(server.asyncio, "sleep", sleep)
+    monkeypatch.setattr(server.tmux, "capture_live", lambda pid: captured)
+    monkeypatch.setattr(server, "LIVE_CHECK_SECONDS", 20)
+
+    frame = server.tmux.frame_id(*captured)
+    assert _run(server.live_frame("%1", frame=frame)) == {"frame": frame, "alt": False}
+    assert sum(sleeps) == server.LIVE_HOLD_SECONDS == 25
+    assert sleeps == [20, 5]
 
 
 def test_full_not_truncated_hash(monkeypatch):
