@@ -3,7 +3,8 @@ from fastapi.testclient import TestClient
 
 import openbus.server as S
 import openbus.watcher as W
-from openbus.watcher import SUMMARY_REFRESH_SECONDS, Watcher, _env_seconds
+from openbus.config import env_seconds
+from openbus.watcher import SUMMARY_REFRESH_SECONDS, Watcher
 
 
 class _Pane:
@@ -54,7 +55,7 @@ def test_env_seconds_parsing(monkeypatch, raw, default, expected):
         monkeypatch.delenv("TMUXRC_TEST_ENV_S", raising=False)
     else:
         monkeypatch.setenv("TMUXRC_TEST_ENV_S", raw)
-    assert _env_seconds("TMUXRC_TEST_ENV_S", default) == expected
+    assert env_seconds("TMUXRC_TEST_ENV_S", default) == expected
 
 
 def test_defaults_are_disabled_and_do_not_throttle(monkeypatch):

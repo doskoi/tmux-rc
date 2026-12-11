@@ -10,7 +10,6 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
-import math
 import os
 import re
 import secrets
@@ -31,6 +30,7 @@ from .classify import (
     question_rows,
     screen_offers,
 )
+from .config import env_seconds
 from .history import AGENT_TOOLS, pane_key
 from .llm import _DEADLINE_S, backing_off, classify_text, summarize_events
 from .pr_titles import PRTitles
@@ -40,7 +40,7 @@ from .telemetry import emit_pane_event
 
 logger = logging.getLogger(__name__)
 
-POLL_SECONDS = 1.5
+POLL_SECONDS = env_seconds("TMUXRC_POLL_SECONDS", 1.5, minimum=0.25)
 # One LLM call can take the whole deadline (_DEADLINE_S is TMUXRC_LLM_TIMEOUT_MS/1000
 # + 10), and one pane read can make a follow-up call (a grounding re-read or reply
 # options) before the heartbeat moves. Stale starts after two deadlines plus the old
@@ -48,21 +48,8 @@ POLL_SECONDS = 1.5
 STALE_AFTER_SECONDS = 2 * _DEADLINE_S + 5 * POLL_SECONDS
 
 
-def _env_seconds(name: str, default: float) -> float:
-    raw = os.environ.get(name, "").strip()
-    if not raw:
-        return default
-    try:
-        val = float(raw)
-    except ValueError:
-        return default
-    if not math.isfinite(val):
-        return default
-    return max(0.0, val)
-
-
-PARSE_VIEWED_SECONDS = _env_seconds("TMUXRC_PARSE_INTERVAL_VIEWED_S", 0.0)
-PARSE_IDLE_SECONDS = _env_seconds("TMUXRC_PARSE_INTERVAL_IDLE_S", 0.0)
+PARSE_VIEWED_SECONDS = env_seconds("TMUXRC_PARSE_INTERVAL_VIEWED_S", 0.0)
+PARSE_IDLE_SECONDS = env_seconds("TMUXRC_PARSE_INTERVAL_IDLE_S", 0.0)
 # A user wait no earlier parse read is published only when a second capture this long after
 # the first still shows that screen: Codex flashes its own approval review for a moment, and
 # a ~1.5s tick plus the parse would otherwise hold that flash on the card (and push it).
@@ -74,7 +61,7 @@ REPOSITORY_REFRESH_SECONDS = 60.0
 # is the perceived floor for "instant" switching; the cost is one local `display-message`
 # subprocess per interval (negligible). A true event-driven source (tmux control mode,
 # `tmux -C`) would remove the poll entirely — see docs/design/control-mode-watcher.md.
-FAST_POLL = 0.1
+FAST_POLL = env_seconds("TMUXRC_FAST_POLL_SECONDS", 0.1, minimum=0.05)
 # Input re-reads its pane this long after the send, so the capture sees the app's redraw
 # rather than the screen the key was typed on (request_reparse).
 SETTLE_SECONDS = 0.3

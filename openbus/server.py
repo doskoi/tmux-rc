@@ -45,7 +45,7 @@ from urllib.parse import parse_qs, quote, urlencode
 # and every parse fails. Real environment vars still win over .env (override=False).
 from dotenv import load_dotenv
 
-from .config import dotenv_path, json_list
+from .config import dotenv_path, env_seconds, json_list
 
 # One spelling of the package dir and the dir above it, reused for .env / web/ / docs
 # resolution below. In a source checkout the parent is the repo root; in an installed
@@ -1036,7 +1036,7 @@ def _pane_err(e: subprocess.CalledProcessError) -> HTTPException:
 # edge cases). `frame` is a content hash, ETag-style: it's how we know the client
 # is current, and the no-change answer when the hold expires idle.
 LIVE_HOLD_SECONDS = 25  # under the tunnel-client's 60s request bound
-LIVE_CHECK_SECONDS = 0.25  # freshness floor — server constant, not a client knob
+LIVE_CHECK_SECONDS = env_seconds("TMUXRC_LIVE_CHECK_SECONDS", 0.25, minimum=0.1)
 
 
 @app.get("/api/panes/{pane_id}/live")

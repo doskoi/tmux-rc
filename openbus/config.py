@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 from collections.abc import Callable
 from pathlib import Path
@@ -61,6 +62,19 @@ def summary_language_prompt(fields: str) -> str:
         "copyables, and question text and options exactly as shown. Do not translate "
         "literal text the user must send or compare.\n"
     )
+
+
+def env_seconds(name: str, default: float, *, minimum: float = 0.0) -> float:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = float(raw)
+    except ValueError:
+        return default
+    if not math.isfinite(value):
+        return default
+    return max(minimum, value)
 
 
 def dotenv_path() -> Path:
