@@ -25,7 +25,7 @@ from itertools import islice, product
 from pathlib import Path
 from typing import NamedTuple
 
-from .config import summary_language_prompt
+from .config import env_int, summary_language_prompt
 from .tmux import (
     DIM_CLOSE,
     DIM_OPEN,
@@ -1055,14 +1055,32 @@ def _obvious_idle(text: str) -> bool:
     return False
 
 
+def _line_tail(text: str, limit: int) -> str:
+    if not limit or len(text) <= limit:
+        return text
+    start = len(text) - limit
+    boundary = text.find("\n", start - 1, len(text) - 1)
+    return text[boundary + 1:] if boundary >= 0 else text[start:]
+
+
+def _parse_screen(text: str) -> str:
+    limit = env_int("TMUXRC_PARSE_MAX_SCREEN_CHARS", 12000)
+    marker = "[... earlier screen output truncated ...]\n"
+    last_line = len(text) - text.rfind("\n", 0, -1) - 1
+    if len(text) <= limit or limit < len(marker) + last_line:
+        return _line_tail(text, limit)
+    return marker + _line_tail(text, limit - len(marker))
+
+
 def _with_prior(text: str, prior: list[str]) -> str:
     """Prepend recent prior captures (oldest→newest) as labeled context, so the model
     sees the trajectory. This keeps classification STABLE when content trickles in one
     line at a time (no re-deciding from scratch each frame → no flicker) and gives it
     material to describe what JUST happened. Prompt tokens are cheap, so this is nearly
     free. The LAST block is the current screen — the one to report state for."""
+    screen = _parse_screen(text)
     if not prior:
-        return text
+        return screen
     frames = [*prior, text]
     blocks: list[str] = []
     for i, prev in enumerate(prior):
@@ -1082,9 +1100,9 @@ def _with_prior(text: str, prior: list[str]) -> str:
                 f"[earlier frame -{len(prior) - i} — lines no longer on screen]\n{delta}"
             )
     if not blocks:
-        return text
-    blocks.append(f"[current frame — report state for THIS one]\n{text}")
-    return "\n\n".join(blocks)
+        return screen
+    history = _line_tail("\n\n".join(blocks), env_int("TMUXRC_PARSE_MAX_PRIOR_CHARS", 3000))
+    return f"{history}\n\n[current frame — report state for THIS one]\n{screen}"
 
 
 def _with_recent_events(text: str, recent: list[str]) -> str:
@@ -1094,7 +1112,21 @@ def _with_recent_events(text: str, recent: list[str]) -> str:
     already said) rather than the client guessing whether two phrasings mean the same."""
     if not recent:
         return text
-    already = "\n".join(f"- {e}" for e in recent[-20:])
+    count = env_int("TMUXRC_PARSE_MAX_EVENTS", 10)
+    limit = env_int("TMUXRC_PARSE_MAX_EVENTS_CHARS", 2000)
+    events = []
+    for event in reversed(recent[-count:]):
+        line = f"- {event}"
+        if limit and len(line) > limit:
+            break
+        events.append(line)
+        if limit:
+            limit -= len(line) + 1
+            if limit <= 0:
+                break
+    if not events:
+        return text
+    already = "\n".join(reversed(events))
     return (
         f"{text}\n\n[events already reported for this pane — do NOT repeat these or "
         f"restate the same action in different words; only add events for genuinely "

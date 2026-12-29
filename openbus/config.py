@@ -64,6 +64,14 @@ def summary_language_prompt(fields: str) -> str:
     )
 
 
+def env_int(name: str, default: int, *, minimum: int = 0) -> int:
+    raw = os.environ.get(name, "").strip()
+    try:
+        return max(minimum, int(raw))
+    except ValueError:
+        return default
+
+
 def env_seconds(name: str, default: float, *, minimum: float = 0.0) -> float:
     raw = os.environ.get(name, "").strip()
     if not raw:
